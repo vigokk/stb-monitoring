@@ -454,6 +454,8 @@
         <div class="kv-row"><span>IP Tailscale (TUN1)</span><strong id="tsIp" style="color:#38bdf8">100.116.96.29</strong></div>
         <div class="kv-row"><span>Sinyal Wi-Fi & Speed</span><strong id="wifiInfo">-58 dBm • 400Mbps</strong></div>
         <div class="kv-row"><span>Live Traffic</span><strong id="netSpeed">⬇ 0 KB/s • ⬆ 0 KB/s</strong></div>
+        <div class="kv-row"><span>Est. Daya &amp; Energi</span><strong id="pwrInfo" style="color:#facc15">~2.8 W • 0.0000 kWh</strong></div>
+        <div class="kv-row"><span>Est. Biaya PLN</span><strong id="pwrCost">Rp 0 (~Rp 2.900/bln)</strong></div>
         <div class="kv-row"><span>Domain Publik</span><strong><a id="pubUrlLink" href="#" target="_blank" style="color:#22c55e;text-decoration:none;">Memuat...</a></strong></div>
       </div>
     </div>
@@ -700,6 +702,10 @@
         document.getElementById('tsIp').textContent = d.wifi.tsIp;
         document.getElementById('wifiInfo').textContent = d.wifi.rssi + ' • ' + d.wifi.speed;
         document.getElementById('netSpeed').textContent = '⬇ ' + d.net.rxKbps + ' KB/s • ⬆ ' + d.net.txKbps + ' KB/s';
+        if (d.power) {
+          document.getElementById('pwrInfo').textContent = '~' + d.power.watts + ' W • ' + d.power.kwh + ' kWh';
+          document.getElementById('pwrCost').textContent = 'Rp ' + d.power.costRp.toLocaleString('id-ID') + ' (~Rp ' + d.power.monthlyEstRp.toLocaleString('id-ID') + '/bln)';
+        }
         const pl = document.getElementById('pubUrlLink');
         pl.href = 'https://vigokk.github.io/stb-monitoring/';
         pl.textContent = 'vigokk.github.io/stb-monitoring';
