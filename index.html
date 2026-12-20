@@ -995,6 +995,7 @@ function searchYouTube(query) {
         timeout: 6500
       },
       (res) => {
+        res.setEncoding('utf8');
         let data = '';
         res.on('data', (c) => { if (data.length < 1800000) data += c; });
         res.on('end', () => {
@@ -1024,6 +1025,7 @@ function suggestYouTube(query) {
       'https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=' + encodeURIComponent(query),
       { headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 3000 },
       (res) => {
+        res.setEncoding('utf8');
         let data = '';
         res.on('data', (c) => { if (data.length < 65536) data += c; });
         res.on('end', () => {
@@ -1136,6 +1138,17 @@ const server = http.createServer(async (req, res) => {
     const suggestions = q.length >= 2 ? await suggestYouTube(q) : [];
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ok: true, suggestions }));
+  }
+
+  if (url.pathname === '/api/pc-media/search' && req.method === 'GET') {
+    const q = (url.searchParams.get('q') || '').trim();
+    if (!q) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: false, results: [], error: 'Masukkan judul lagu.' }));
+    }
+    const results = await searchYouTube(q);
+    res.writeHead(results.length ? 200 : 404, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: results.length > 0, results, error: results.length ? '' : 'Lagu tidak ditemukan di YouTube.' }));
   }
 
   if (url.pathname === '/api/pc-media/play' && req.method === 'POST') {
