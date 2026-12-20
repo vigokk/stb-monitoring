@@ -976,4 +976,266 @@
     setInterval(fetchStats, 3500);
   </script>
 </body>
-</html>
+</html>`;
+
+function pcSsh(pcArg, timeoutMs = 15000) {
+  const base = 'ssh -i /data/data/com.termux/files/home/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 HP@';
+  return runCmd(`${base}100.96.179.53 ${shQuote(pcArg)} || ${base}192.168.1.10 ${shQuote(pcArg)}`, timeoutMs);
+}
+
+function searchYouTube(query) {
+  return new Promise((resolve) => {
+    const req = https.get(
+      'https://www.youtube.com/results?search_query=' + encodeURIComponent(query),
+      {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9'
+        },
+        timeout: 6500
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (c) => { if (data.length < 1800000) data += c; });
+        res.on('end', () => {
+          const out = [];
+          const seen = new Set();
+          const re = /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"[\s\S]{0,650}?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)+)"/g;
+          let m;
+          while ((m = re.exec(data)) && out.length < 4) {
+            if (seen.has(m[1])) continue;
+            seen.add(m[1]);
+            let title = m[2];
+            try { title = JSON.parse('"' + m[2] + '"'); } catch (e) {}
+            out.push({ videoId: m[1], title });
+          }
+          resolve(out);
+        });
+      }
+    );
+    req.on('timeout', () => { req.destroy(); resolve([]); });
+    req.on('error', () => resolve([]));
+  });
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      try { resolve(JSON.parse(body || '{}')); } catch (e) { resolve({}); }
+    });
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const origin = req.headers.origin || '';
+  if (origin === 'https://vigokk.github.io') {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    return res.end();
+  }
+  const url = new URL(req.url, `http://${req.headers.host}`);
+
+  if (url.pathname === '/api/login' && req.method === 'POST') {
+    const ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress || 'unknown';
+    const rec = LOGIN_FAILS.get(ip);
+    if (rec && Date.now() < rec.resetAt && rec.count >= 5) {
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: false, error: 'Terlalu banyak percobaan. Coba lagi 5 menit.' }));
+    }
+    const { username, password, remember } = await readBody(req);
+    if (username === AUTH_USER && password === AUTH_PASS) {
+      LOGIN_FAILS.delete(ip);
+      const sess = createSession(!!remember);
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': `stb_auth=${sess.token}; Path=/; HttpOnly; Max-Age=${sess.maxAge}; SameSite=Lax`
+      });
+      return res.end(JSON.stringify({ ok: true, token: sess.token, exp: sess.exp }));
+    }
+    const nextCount = (rec && Date.now() < rec.resetAt) ? rec.count + 1 : 1;
+    LOGIN_FAILS.set(ip, { count: nextCount, resetAt: Date.now() + 5 * 60 * 1000 });
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: false, error: 'Username atau Password salah!' }));
+  }
+
+  if (url.pathname === '/api/logout') {
+    const tok = getReqToken(req);
+    if (tok) { SESSIONS.delete(tok); saveSessions(); }
+    if (req.method === 'POST') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true }));
+    }
+    res.writeHead(302, {
+      'Set-Cookie': 'stb_auth=; Path=/; Max-Age=0',
+      'Location': '/'
+    });
+    return res.end();
+  }
+
+  if (!isAuthenticated(req)) {
+    if (url.pathname.startsWith('/api/')) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Unauthorized' }));
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(LOGIN_PAGE);
+  }
+
+  if (url.pathname === '/api/stats') {
+    const stats = await getStats();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ...stats, smarthome: smartHomeState }));
+  }
+
+  if (url.pathname === '/api/pc-status') {
+    const online = await checkPcOnline(true);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ online, via: cachedPcStatus.via }));
+  }
+
+  if (url.pathname === '/api/pc-media') {
+    const r = await pcSsh('media_info', 8000);
+    let data = { title: '', artist: '', status: 'Stopped', app: '' };
+    const m = (r.stdout || '').match(/\{[^\n]*\}/);
+    if (m) { try { data = JSON.parse(m[0]); } catch (e) {} }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(data));
+  }
+
+  if (url.pathname === '/api/pc-media/play' && req.method === 'POST') {
+    const { q, videoId } = await readBody(req);
+    if (typeof videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+      const r = await pcSsh('play_yt ' + videoId, 15000);
+      res.writeHead(r.ok ? 200 : 502, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: r.ok, played: { videoId, title: q || videoId }, error: r.ok ? '' : 'PC offline atau SSH gagal.' }));
+    }
+    const query = typeof q === 'string' ? q.trim() : '';
+    if (!query) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: false, error: 'Masukkan judul lagu.' }));
+    }
+    const results = await searchYouTube(query);
+    if (!results.length) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: false, error: 'Lagu tidak ditemukan di YouTube.' }));
+    }
+    const r = await pcSsh('play_yt ' + results[0].videoId, 15000);
+    res.writeHead(r.ok ? 200 : 502, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: r.ok, played: results[0], results, error: r.ok ? '' : 'PC offline atau SSH gagal.' }));
+  }
+
+  if (url.pathname === '/api/smarthome' && req.method === 'POST') {
+    const body = await readBody(req);
+    if (body.state) {
+      smartHomeState = { ...smartHomeState, ...body.state };
+    }
+    if (body.topic && body.payload !== undefined) {
+      const qTopic = shQuote(body.topic);
+      const qPayload = shQuote(String(body.payload));
+      runCmd(`mosquitto_pub -h 127.0.0.1 -p 1883 -r -t ${qTopic} -m ${qPayload}`);
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, smarthome: smartHomeState }));
+  }
+
+  if (url.pathname === '/api/wifi' && req.method === 'GET') {
+    const doScan = url.searchParams.get('scan') === '1';
+    const data = await getWifiLists(doScan);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(data));
+  }
+
+  if (url.pathname === '/api/wifi/connect' && req.method === 'POST') {
+    const { ssid, password, security } = await readBody(req);
+    const sec = ['wpa2', 'wpa3', 'open', 'owe'].includes(security) ? security : 'wpa2';
+    const qSsid = shQuote(ssid);
+    const qPass = shQuote(password);
+    const wifiCmd = sec === 'open'
+      ? `cmd wifi set-wifi-enabled enabled; cmd wifi connect-network ${qSsid} open`
+      : `cmd wifi set-wifi-enabled enabled; cmd wifi connect-network ${qSsid} ${sec} ${qPass}`;
+    await runCmd(`adb -s 127.0.0.1:5555 shell ${shQuote(wifiCmd)}`);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, message: `📶 Perintah konek ke Wi-Fi "${ssid}" berhasil dikirim!` }));
+  }
+
+  if (url.pathname === '/api/wifi/forget' && req.method === 'POST') {
+    const { netId } = await readBody(req);
+    const id = parseInt(netId, 10);
+    if (!isNaN(id)) {
+      await runCmd(`adb -s 127.0.0.1:5555 shell "cmd wifi forget-network ${id}"`);
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, message: 'Wi-Fi dihapus dari daftar tersimpan.' }));
+  }
+
+  if (url.pathname === '/api/screenshot') {
+    await runCmd(`adb -s 127.0.0.1:5555 shell "screencap -p /data/local/tmp/web_screen.png && chmod 644 /data/local/tmp/web_screen.png"`);
+    try {
+      const img = fs.readFileSync('/data/local/tmp/web_screen.png');
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+      return res.end(img);
+    } catch (e) {
+      res.writeHead(404);
+      return res.end('No screenshot');
+    }
+  }
+
+  if (url.pathname === '/api/action' && req.method === 'POST') {
+    const cmd = url.searchParams.get('cmd') || '';
+    let message = 'Perintah berhasil dijalankan';
+
+    if (cmd === 'clear_ram') {
+      await runCmd(`adb -s 127.0.0.1:5555 shell "pm trim-caches 999G; am kill-all"`);
+      message = '🧹 Cache & background RAM berhasil dibersihkan!';
+    } else if (cmd === 'sync_ntp') {
+      await runCmd(`adb -s 127.0.0.1:5555 shell "settings put global ntp_server 162.159.200.1; settings put global auto_time 0; settings put global auto_time 1"`);
+      message = '🕒 Waktu NTP berhasil disinkronkan!';
+    } else if (cmd === 'restart_smarthome') {
+      await runCmd(`/data/data/com.termux/files/home/smarthome/stop.sh; sleep 1; /data/data/com.termux/files/home/smarthome/start.sh`);
+      message = '🔄 Service Smart Home berhasil di-restart!';
+    } else if (cmd === 'start_smarthome') {
+      await runCmd(`/data/data/com.termux/files/home/smarthome/start.sh`);
+      message = '▶️ Service Smart Home dinyalakan!';
+    } else if (cmd === 'stop_smarthome') {
+      await runCmd(`/data/data/com.termux/files/home/smarthome/stop.sh`);
+      message = '⏹️ Service Smart Home dihentikan!';
+    } else if (cmd === 'wake_tailscale') {
+      await runCmd(`adb -s 127.0.0.1:5555 shell "monkey -p com.tailscale.ipn -c android.intent.category.LAUNCHER 1; sleep 2; input keyevent KEYCODE_HOME"`);
+      message = '🔗 Tailscale VPN dibangunkan!';
+    } else if (cmd === 'shutdown_pc' || cmd === 'focus_music' || cmd === 'media_playpause' || cmd === 'media_next' || cmd === 'media_prev') {
+      const pcArg = cmd === 'shutdown_pc' ? 'shutdown' : cmd;
+      const r = await pcSsh(pcArg, 15000);
+      const labels = {
+        shutdown_pc: '🖥️ PC akan mati dalam 15 detik.',
+        focus_music: '🎵 Membuka YouTube (Lana Del Rey - Doin\' Time Mix) di PC!',
+        media_playpause: '⏯️ Play / Pause dikirim ke PC.',
+        media_next: '⏭️ Next song dikirim ke PC.',
+        media_prev: '⏮️ Previous song dikirim ke PC.'
+      };
+      message = r.ok ? labels[cmd] : '⚠️ Gagal: PC offline atau SSH tidak terjangkau.';
+    } else if (cmd === 'reboot') {      runCmd(`adb -s 127.0.0.1:5555 shell reboot`);
+      message = '🔄 STB sedang melakukan Reboot...';
+    } else if (cmd.startsWith('key_')) {
+      const key = cmd.replace('key_', '').replace(/[^A-Z0-9_]/g, '');
+      await runCmd(`adb -s 127.0.0.1:5555 shell input keyevent ${key}`);
+      message = `Tombol ${key} dikirim ke STB`;
+    }
+
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, message }));
+  }
+
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(HTML_PAGE);
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`STB Monitor & Control running on http://0.0.0.0:${PORT}`);
+});
