@@ -1018,6 +1018,28 @@ function searchYouTube(query) {
   });
 }
 
+function suggestYouTube(query) {
+  return new Promise((resolve) => {
+    const req = https.get(
+      'https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=' + encodeURIComponent(query),
+      { headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 3000 },
+      (res) => {
+        let data = '';
+        res.on('data', (c) => { if (data.length < 65536) data += c; });
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(data);
+            const list = Array.isArray(parsed && parsed[1]) ? parsed[1].filter(s => typeof s === 'string').slice(0, 6) : [];
+            resolve(list);
+          } catch (e) { resolve([]); }
+        });
+      }
+    );
+    req.on('timeout', () => { req.destroy(); resolve([]); });
+    req.on('error', () => resolve([]));
+  });
+}
+
 function readBody(req) {
   return new Promise((resolve) => {
     let body = '';
@@ -1107,6 +1129,13 @@ const server = http.createServer(async (req, res) => {
     if (m) { try { data = JSON.parse(m[0]); } catch (e) {} }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify(data));
+  }
+
+  if (url.pathname === '/api/pc-media/suggest' && req.method === 'GET') {
+    const q = (url.searchParams.get('q') || '').trim();
+    const suggestions = q.length >= 2 ? await suggestYouTube(q) : [];
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, suggestions }));
   }
 
   if (url.pathname === '/api/pc-media/play' && req.method === 'POST') {
