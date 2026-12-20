@@ -1126,10 +1126,23 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/api/pc-media') {
     const r = await pcSsh('media_info', 8000);
-    let data = { title: '', artist: '', status: 'Stopped', app: '' };
+    let data = { title: '', artist: '', status: 'Stopped', app: '', volume: 50, muted: false };
     const m = (r.stdout || '').match(/\{[^\n]*\}/);
     if (m) { try { data = JSON.parse(m[0]); } catch (e) {} }
     res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(data));
+  }
+
+  if (url.pathname === '/api/pc-media/volume' && req.method === 'POST') {
+    const { volume, mute } = await readBody(req);
+    const sshArg = mute === true
+      ? 'vol_mute'
+      : 'vol_set ' + Math.max(0, Math.min(100, parseInt(volume, 10) || 0));
+    const r = await pcSsh(sshArg, 8000);
+    let data = { ok: r.ok, volume: 0, muted: false };
+    const m = (r.stdout || '').match(/\{[^\n]*\}/);
+    if (m) { try { data = JSON.parse(m[0]); } catch (e) {} }
+    res.writeHead(r.ok ? 200 : 502, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify(data));
   }
 
