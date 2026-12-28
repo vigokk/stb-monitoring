@@ -1146,23 +1146,6 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify(data));
   }
 
-  if (url.pathname === '/api/pc-media/eq' && req.method === 'POST') {
-    const body = await readBody(req);
-    const clampDb = (v) => {
-      const n = Number(v);
-      return Number.isFinite(n) ? Math.max(-12, Math.min(12, Math.round(n * 2) / 2)) : 0;
-    };
-    const p = clampDb(body.preamp);
-    const b = clampDb(body.bass);
-    const t = clampDb(body.treble);
-    const r = await pcSsh(`eq_set ${p} ${b} ${t}`, 8000);
-    let data = { ok: r.ok, preamp: p, bass: b, treble: t };
-    const m = (r.stdout || '').match(/\{[^\n]*\}/);
-    if (m) { try { data = JSON.parse(m[0]); } catch (e) {} }
-    res.writeHead(r.ok ? 200 : 502, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify(data));
-  }
-
   if (url.pathname === '/api/pc-media/suggest' && req.method === 'GET') {
     const q = (url.searchParams.get('q') || '').trim();
     const suggestions = q.length >= 2 ? await suggestYouTube(q) : [];
